@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台語生成器</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef5f2;--card:#fff;--ink:#14302a;--line:#9bbdb2;--main:#0b6b57;--on:#fff;--stop:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1d19;--card:#182b26;--ink:#eef7f4;--line:#44695e;--main:#5fd0b2;--on:#06231c;--stop:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:20px/1.7 "PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif}
+main{max-width:720px;margin:auto;padding:20px 16px 48px}
+h1{font-size:2.3rem;margin:8px 0;border-bottom:6px solid var(--main)}
+label,h2{display:block;font-size:1.25rem;font-weight:700;margin:22px 0 8px}
+textarea,.box{width:100%;background:var(--card);color:var(--ink);border:2px solid var(--line);border-radius:10px;padding:14px;font:inherit;font-size:1.4rem}
+.box{min-height:64px;overflow-wrap:anywhere;white-space:pre-wrap}
+mark{background:none;color:inherit;border-bottom:3px dotted var(--stop)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+button{font:inherit;font-size:1.35rem;font-weight:700;min-height:64px;border-radius:12px;border:3px solid var(--main);background:var(--card);color:var(--ink);cursor:pointer}
+button.play{background:var(--main);color:var(--on)}
+button.stop{border-color:var(--stop);color:var(--stop)}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:4px solid #e8a100;outline-offset:2px}
+input[type=range]{width:100%;height:48px;accent-color:var(--main)}
+#status{font-weight:700;min-height:1.7em}
+details{margin-top:24px}
+summary{cursor:pointer;font-weight:700;padding:8px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>台語生成器</h1>
+<p>打上中文，按「播放」，就能聽到台語（近似發音）。</p>
+<label for="input">請輸入中文</label>
+<textarea id="input" rows="4">你好，請問你吃飽了沒？今天天氣很好。</textarea>
+
+<div class="row">
+  <button class="play" id="play">▶ 播放</button>
+  <button class="stop" id="stop">■ 停止</button>
+</div>
+
+<label for="rate">說話速度：<span id="rateText"></span></label>
+<input type="range" id="rate" min="0.5" max="1.3" step="0.05" value="0.8">
+<p id="status" role="status"></p>
+
+<h2>台語漢字</h2>
+<div class="box" id="han" lang="nan-TW"></div>
+<h2>台羅拼音</h2>
+<div class="box" id="lo"></div>
+<h2>朗讀用諧音</h2>
+<div class="box" id="sound"></div>
+<p>有紅色虛線底線的字，字典裡沒有，會照原字唸。</p>
+
+<div class="row">
+  <button id="copy">複製台語文字</button>
+  <button id="download">下載音訊說明</button>
+</div>
+<details id="why">
+  <summary>為什麼不能直接下載音訊？</summary>
+  <p>這個網頁用瀏覽器內建的語音（speechSynthesis）朗讀。瀏覽器只負責播出聲音，沒有把聲音資料交給網頁，所以網頁無法存成音訊檔。</p>
+  <p>替代方法：用手機的「螢幕錄影」並確認有收到聲音，或請另一支手機在旁邊錄音。</p>
+</details>
+</main>
+<script>
+"use strict";
+// 格式：華語|台語漢字|台羅|諧音
+const DATA = `
+你好|你好|lí hó|哩厚
+大家好|逐家好|ta̍k-ke hó|大給厚
+早安|𠢕早|gâu-tsá|高紮
+晚安|暗安|àm-an|暗安
+再見|再會|tsài-huē|在灰
+謝謝|多謝|to-siā|多瞎
+感謝|感謝|kám-siā|甘瞎
+不客氣|免客氣|bián kheh-khì|免ㄎㄟ氣
+對不起|失禮|sit-lé|西雷
+沒關係|無要緊|bô iàu-kín|摸腰緊
+不好意思|歹勢|pháinn-sè|拍謝
+請問|借問|tsioh-mn̄g|久悶
+請坐|請坐|tshiánn tsē|掐借
+歡迎|歡迎|huan-gîng|歡贏
+恭喜|恭喜|kiong-hí|窮喜
+生日快樂|生日快樂|senn-ji̍t khuài-lo̍k|先力快樂
+新年快樂|新年快樂|sin-nî khuài-lo̍k|新泥快樂
+身體健康|身體健康|sin-thé kiān-khong|身鐵見康
+吃飽了沒|食飽未|tsia̍h-pá--bē|假霸妹
+吃飯|食飯|tsia̍h-pn̄g|假笨
+早餐|早頓|tsá-tǹg|紮等
+午餐|中晝頓|tiong-tàu-tǹg|丟到等
+晚餐|暗頓|àm-tǹg|暗等
+喝水|啉水|lim tsuí|林嘴
+喝茶|啉茶|lim tê|林爹
+好吃|好食|hó-tsia̍h|厚假
+水果|果子|kué-tsí|果擠
+青菜|青菜|tshenn-tshài|千菜
+豬肉|豬肉|ti-bah|低罵
+雞肉|雞肉|ke-bah|給罵
+米飯|飯|pn̄g|笨
+稀飯|糜|muê|梅
+睡覺|睏|khùn|困
+起床|起床|khí-tshn̂g|氣層
+洗澡|洗身軀|sé sin-khu|雷新枯
+回家|轉去厝|tńg-khì tshù|等去醋
+上班|上班|siōng-pan|兄班
+下班|下班|hā-pan|哈班
+工作|工課|khang-khuè|康虧
+上課|上課|siōng-khò|兄科
+學校|學校|ha̍k-hāu|哈號
+老師|老師|lāu-su|老輸
+學生|學生|ha̍k-sing|哈星
+醫生|醫生|i-sing|衣星
+醫院|病院|pēnn-īnn|北印
+看醫生|看醫生|khuànn i-sing|寬衣星
+吃藥|食藥仔|tsia̍h io̍h-á|假油啊
+身體|身軀|sin-khu|新枯
+頭痛|頭殼疼|thâu-khak thiànn|桃卡聽
+肚子餓|腹肚枵|pak-tóo iau|巴賭妖
+口渴|喙焦|tshuì-ta|翠搭
+累|忝|thiám|忝
+舒服|爽快|sóng-khuài|爽快
+家|厝|tshù|醋
+爸爸|阿爸|a-pah|阿爸
+媽媽|阿母|a-bú|阿母
+阿公|阿公|a-kong|阿公
+阿嬤|阿媽|a-má|阿罵
+哥哥|阿兄|a-hiann|阿兄
+姊姊|阿姊|a-tsí|阿擠
+弟弟|小弟|sió-tī|休低
+妹妹|小妹|sió-muē|休妹
+兒子|後生|hāu-senn|號先
+女兒|查某囝|tsa-bóo-kiánn|渣某驚
+孩子|囡仔|gín-á|哏啊
+丈夫|翁|ang|尪
+太太|某|bóo|某
+先生|先生|sian-sinn|仙先
+男人|查埔人|tsa-poo-lâng|渣波郎
+女人|查某人|tsa-bóo-lâng|渣某郎
+朋友|朋友|pîng-iú|平友
+我們|阮|guán|管
+咱們|咱|lán|懶
+你們|恁|lín|拎
+他們|𪜶|in|因
+我|我|guá|寡
+你|你|lí|哩
+他|伊|i|衣
+她|伊|i|衣
+這裡|遮|tsia|佳
+那裡|遐|hia|蝦
+哪裡|佗位|tó-uī|多位
+這個|這个|tsit-ê|基雷
+那個|彼个|hit-ê|西雷
+什麼|啥物|siánn-mih|瞎米
+為什麼|為啥物|uī-siánn-mih|為瞎米
+怎麼|按怎|án-tsuánn|安怎
+多少|偌濟|guā-tsē|挖賊
+幾點|幾點|kuí-tiám|鬼點
+誰|啥人|siánn-lâng|啥郎
+今天|今仔日|kin-á-ji̍t|金啊力
+明天|明仔載|bîn-á-tsài|民啊在
+昨天|昨昏|tsa-hng|渣昏
+現在|這馬|tsit-má|基嗎
+早上|早起|tsá-khí|紮起
+下午|下晡|ē-poo|欸波
+晚上|暗時|àm-sî|暗西
+時間|時間|sî-kan|西甘
+天氣|天氣|thinn-khì|聽氣
+下雨|落雨|lo̍h-hōo|樓厚
+很熱|誠熱|tsiânn jua̍h|金抓
+很冷|誠寒|tsiânn kuânn|金寬
+熱|熱|jua̍h|抓
+冷|寒|kuânn|寬
+很好|誠好|tsiânn hó|金厚
+很|誠|tsiânn|金
+好|好|hó|厚
+漂亮|媠|suí|水
+高興|歡喜|huann-hí|歡喜
+生氣|受氣|siū-khì|秀氣
+喜歡|佮意|kah-ì|嘎意
+愛|愛|ài|愛
+知道|知影|tsai-iánn|災影
+不知道|毋知|m̄ tsai|嗯災
+不要|莫|mài|麥
+不會|袂|bē|妹
+不是|毋是|m̄-sī|嗯西
+沒有|無|bô|摸
+可以|會使|ē-sái|欸賽
+不可以|袂使|bē-sái|妹賽
+不|毋|m̄|嗯
+是|是|sī|西
+有|有|ū|屋
+的|的|ê|欸
+和|佮|kah|嘎
+要|欲|beh|北
+想要|想欲|siūnn-beh|修北
+來|來|lâi|來
+去|去|khì|氣
+看|看|khuànn|寬
+聽|聽|thiann|聽
+說|講|kóng|攻
+走路|行路|kiânn-lōo|驚樓
+坐車|坐車|tsē-tshia|賊掐
+買東西|買物件|bé mi̍h-kiānn|美咪驚
+多少錢|偌濟錢|guā-tsē tsînn|挖賊錢
+錢|錢|tsînn|錢
+便宜|俗|sio̍k|俗
+很貴|誠貴|tsiânn kuì|金貴
+市場|菜市仔|tshài-tshī-á|菜氣啊
+廁所|便所|piān-sóo|便鎖
+電話|電話|tiān-uē|電威
+幫忙|鬥相共|tàu-sann-kāng|到三港
+小心|細膩|sè-jī|雷利
+慢走|順行|sūn-kiânn|順驚
+加油|加油|ka-iû|咖油
+一起|做伙|tsò-hué|做灰
+非常|非常|hui-siông|灰熊
+了沒|未|--bē|妹
+`;
+const dict = new Map(DATA.trim().split("\n").map(line => {
+  const [zh, han, lo, sound] = line.split("|");
+  return [zh, {han, lo, sound}];
+}));
+const maxLen = Math.max(...[...dict.keys()].map(k => k.length));
+const $ = id => document.getElementById(id);
+// 由左至右，每個位置先試最長的詞，避免短詞搶先
+function convert(text) {
+  const out = [];
+  for (let i = 0; i < text.length;) {
+    let found = null, len = 0;
+    for (len = Math.min(maxLen, text.length - i); len > 0; len--) {
+      found = dict.get(text.substr(i, len));
+      if (found) break;
+    }
+    if (found) { out.push(found); i += len; }
+    else {
+      const ch = String.fromCodePoint(text.codePointAt(i));
+      out.push({raw: ch});
+      i += ch.length;
+    }
+  }
+  return out;
+}
+function render(el, tokens, key, gap) {
+  el.textContent = "";
+  for (const t of tokens) {
+    if (t[key]) el.append(t[key] + gap);
+    else if (/[\p{L}]/u.test(t.raw)) {
+      const m = document.createElement("mark");
+      m.textContent = t.raw;
+      el.append(m);
+    } else el.append(t.raw);
+  }
+}
+function update() {
+  const tokens = convert($("input").value);
+  render($("han"), tokens, "han", "");
+  render($("lo"), tokens, "lo", " ");
+  render($("sound"), tokens, "sound", "");
+}
+const synth = window.speechSynthesis;
+let voices = [];
+let session = 0;
+const loadVoices = () => { voices = synth ? synth.getVoices() : []; };
+if (synth) { loadVoices(); synth.addEventListener?.("voiceschanged", loadVoices); }
+function pickVoice() {
+  const lang = v => v.lang.replace("_", "-").toLowerCase();
+  return voices.find(v => lang(v).startsWith("nan")) ||
+         voices.find(v => lang(v) === "zh-tw" || lang(v) === "zh-hant-tw") ||
+         voices.find(v => lang(v).startsWith("zh-cn")) || null;
+}
+const say = msg => { $("status").textContent = msg; };
+function play() {
+  if (!synth) return say("這個瀏覽器不支援語音，請改用 Chrome、Safari 或 Edge。");
+  update(); loadVoices();
+  const voice = pickVoice();
+  const native = voice && voice.lang.toLowerCase().startsWith("nan");
+  const text = $(native ? "han" : "sound").textContent;
+  const parts = (text.match(/[^，。！？；,.!?;\n]+[，。！？；,.!?;]?/g) || []).filter(s => s.trim());
+  if (!parts.length) return say("請先輸入中文。");
+  synth.cancel();
+  const mine = ++session;
+  parts.forEach((part, i) => {
+    const u = new SpeechSynthesisUtterance(part);
+    u.lang = voice ? voice.lang : "zh-TW";
+    if (voice) u.voice = voice;
+    u.rate = Number($("rate").value);
+    u.onend = () => { if (mine === session && i === parts.length - 1) say("播放完畢。"); };
+    u.onerror = () => { if (mine === session) say("播放失敗，請再按一次，或檢查手機是否靜音。"); };
+    synth.speak(u);
+  });
+  say(native ? "使用台語語音播放中…" : "使用華語語音唸諧音（近似台語）…");
+}
+function stop() {
+  session++;
+  if (synth) synth.cancel();
+  say("已停止。");
+}
+async function copy() {
+  update();
+  const text = $("han").textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    say("已複製台語文字。");
+  } catch (e) {
+    const t = document.createElement("textarea");
+    t.value = text;
+    document.body.append(t);
+    t.select();
+    const ok = document.execCommand("copy");
+    t.remove();
+    say(ok ? "已複製台語文字。" : "無法複製，請長按文字自行複製。");
+  }
+}
+const showRate = () => { $("rateText").textContent = Number($("rate").value).toFixed(2) + " 倍"; };
+$("input").addEventListener("input", update);
+$("rate").addEventListener("input", showRate);
+$("play").addEventListener("click", play);
+$("stop").addEventListener("click", stop);
+$("copy").addEventListener("click", copy);
+$("download").addEventListener("click", () => {
+  $("why").open = true;
+  $("why").scrollIntoView();
+});
+showRate(); update();
+</script>
+</body>
+</html>
