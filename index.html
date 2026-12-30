@@ -20,6 +20,10 @@ button{font:inherit;font-size:1.35rem;font-weight:700;min-height:64px;border-rad
 button.play{background:var(--main);color:var(--on)}
 button.stop{border-color:var(--stop);color:var(--stop)}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:4px solid #e8a100;outline-offset:2px}
+button:disabled{opacity:.5;cursor:wait}
+audio{width:100%;margin-top:14px;min-height:56px}
+a.dl{display:flex;align-items:center;justify-content:center;font-size:1.35rem;font-weight:700;min-height:64px;border-radius:12px;border:3px solid var(--main);background:var(--main);color:var(--on);text-decoration:none;margin-top:12px}
+.note{font-size:1rem}
 input[type=range]{width:100%;height:48px;accent-color:var(--main)}
 #status{font-weight:700;min-height:1.7em}
 details{margin-top:24px}
@@ -29,13 +33,19 @@ summary{cursor:pointer;font-weight:700;padding:8px 0}
 <body>
 <main>
 <h1>台語生成器</h1>
-<p>打上中文，按「播放」，就能聽到台語（近似發音）。</p>
+<p>打上中文，按「產生 MP3」，就能聽台語並下載 MP3 音檔。</p>
 <label for="input">請輸入中文</label>
 <textarea id="input" rows="4">你好，請問你吃飽了沒？今天天氣很好。</textarea>
 
 <div class="row">
-  <button class="play" id="play">▶ 播放</button>
-  <button class="stop" id="stop">■ 停止</button>
+  <button class="play" id="mp3">🎙 產生 MP3</button>
+  <button id="play">▶ 備援播放</button>
+</div>
+<audio id="player" controls preload="none" hidden></audio>
+<a class="dl" id="mp3dl" href="#" target="_blank" rel="noreferrer" hidden>⬇ 下載 MP3 音檔</a>
+<p class="note">台語語音來源：意傳科技「媠聲」免費展示服務（ithuan.tw），每分鐘最多 3 句，產生後請稍等再產生下一句。「備援播放」是瀏覽器內建語音唸諧音，近似發音。</p>
+<div class="row">
+  <button class="stop" id="stop">■ 停止備援播放</button>
 </div>
 
 <label for="rate">說話速度：<span id="rateText"></span></label>
@@ -52,12 +62,11 @@ summary{cursor:pointer;font-weight:700;padding:8px 0}
 
 <div class="row">
   <button id="copy">複製台語文字</button>
-  <button id="download">下載音訊說明</button>
 </div>
 <details id="why">
-  <summary>為什麼不能直接下載音訊？</summary>
-  <p>這個網頁用瀏覽器內建的語音（speechSynthesis）朗讀。瀏覽器只負責播出聲音，沒有把聲音資料交給網頁，所以網頁無法存成音訊檔。</p>
-  <p>替代方法：用手機的「螢幕錄影」並確認有收到聲音，或請另一支手機在旁邊錄音。</p>
+  <summary>MP3 是怎麼產生的？</summary>
+  <p>網頁先用內建字典把中文轉成台語漢字與臺羅拼音，再把臺羅送到意傳科技「媠聲」免費展示服務合成 MP3。該服務不開放跨網站讀取資料（無 CORS），所以網頁無法把音檔抓回來改檔名，播放器與下載連結直接連到媠聲的 MP3，下載檔名由媠聲決定（taiuanue.mp3）。</p>
+  <p>字典裡沒有的字會被略過、不會唸出來，產生時會提醒。免費展示服務限流每分鐘 3 句，連續產生會被擋，請間隔約 21 秒。</p>
 </details>
 </main>
 <script>
@@ -309,16 +318,56 @@ async function copy() {
     say(ok ? "已複製台語文字。" : "無法複製，請長按文字自行複製。");
   }
 }
+// 意傳科技「媠聲」免費展示服務：餵臺羅 KIP（?taibun=），回傳 MP3。
+// 該服務無 CORS 標頭，瀏覽器 fetch 讀不到內容，故播放器與下載連結直連其 URL；
+// 回應帶 Content-Disposition: attachment，點下載連結即下載 MP3。
+// 標音服務 hokbu.ithuan.tw/tau 同樣無 CORS，無法在瀏覽器取得 KIP，
+// 改用本頁字典的臺羅欄位組 KIP。
+const ITHUAN_TTS_URL = "https://hapsing.ithuan.tw/bangtsam";
+const ITHUAN_MIN_INTERVAL_MS = 21000; // 限流 1 IP 每分鐘 3 句
+let lastIthuanRequestTime = 0;
+function buildKip() {
+  const tokens = convert($("input").value);
+  const unknown = [];
+  let kip = "";
+  for (const t of tokens) {
+    if (t.lo) kip += (kip && !/[\s，。！？；,.!?;]$/.test(kip) ? " " : "") + t.lo;
+    else if (/[\p{L}]/u.test(t.raw)) unknown.push(t.raw);
+    else kip += t.raw;
+  }
+  kip = kip.replace(/\s+/g, " ").replace(/\s+([，。！？；,.!?;])/g, "$1").trim();
+  return {kip, unknown};
+}
+function makeMp3() {
+  update();
+  const {kip, unknown} = buildKip();
+  if (!kip) return say("請先輸入中文，或這句字典裡都沒有。");
+  const wait = ITHUAN_MIN_INTERVAL_MS - (Date.now() - lastIthuanRequestTime);
+  if (lastIthuanRequestTime && wait > 0) {
+    return say("媠聲限流每分鐘 3 句，請再等 " + Math.ceil(wait / 1000) + " 秒。");
+  }
+  lastIthuanRequestTime = Date.now();
+  const url = ITHUAN_TTS_URL + "?taibun=" + encodeURIComponent(kip);
+  const player = $("player");
+  player.hidden = false;
+  player.src = url;
+  const dl = $("mp3dl");
+  dl.href = url;
+  dl.hidden = false;
+  const btn = $("mp3");
+  btn.disabled = true;
+  setTimeout(() => { btn.disabled = false; }, ITHUAN_MIN_INTERVAL_MS);
+  player.play().catch(() => {});
+  say("MP3 產生中，播放器可播放，也可按「下載 MP3 音檔」。" +
+      (unknown.length ? "字典沒有「" + [...new Set(unknown)].join("") + "」，這幾個字不會唸。" : ""));
+}
 const showRate = () => { $("rateText").textContent = Number($("rate").value).toFixed(2) + " 倍"; };
 $("input").addEventListener("input", update);
 $("rate").addEventListener("input", showRate);
 $("play").addEventListener("click", play);
 $("stop").addEventListener("click", stop);
 $("copy").addEventListener("click", copy);
-$("download").addEventListener("click", () => {
-  $("why").open = true;
-  $("why").scrollIntoView();
-});
+$("mp3").addEventListener("click", makeMp3);
 showRate(); update();
 </script>
 </body>
